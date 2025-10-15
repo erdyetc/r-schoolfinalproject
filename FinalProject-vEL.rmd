@@ -1,0 +1,1588 @@
+---
+title: "Data Science Final Project - Team 4"
+---
+
+#About Playerunkown's Batterground (PUBG)
+PUBG is an online multiplayer battle royale game. Each game consists of up to one hundred players who parachute onto an island. PLayers scavenge for weapons and equipment (like boosts and healing items that increase your HP or give you special benefits like faster running speed) to kill others and avoid getting killed themselves. As the game continues, the island's map decreases in size over time, forcing the surviving players to move into tighter areas to provoke interactions. The last player or team standing wins the round. Games can be played by solo players, duos, or squads. Players can move by walking/running, swimming, and driving.
+
+#Our choice in error measure: Abs Mean Error
+Mean Absolute Error (MAE) is a measure of the difference between two continuous variables, and was chosen as our measure for success because it is easily interpreted. The error is in "percentile" units so we can quickly see how far apart the prediction could be from the actual percentile. This measure was used across all models to determine which made the best predictions. Additionally, this was the measure of error used on Kaggle, so we could determine how well we would place in the competition and could compare our results to others online. Some models plotted the predicted vs actual values as a visualization of error, and in those cases predicted is blue and actual is red. 
+
+#Our Data Set: 
+We have 28 x-variables and have categorized them by their relevance to the game below:
+
+#1. SPECIFIC MATCH GAMEPLAY
+  KILLS
+        DBNOs - Number of enemy players knocked.
+        assists - Number of enemy players this player damaged that were killed by teammates.
+        damageDealt - Total damage dealt. Note: Self inflicted damage is subtracted.
+        headshotKills - Number of enemy players killed with headshots.
+        killStreaks - Max number of enemy players killed within a short amount of time.
+        kills - Number of enemy players killed.
+        killPlace - Ranking within match of number of enemy players killed.
+        roadKills - Number of kills within a vehicle.
+        teamKills - Number of times this player killed a teammate
+    
+  DISTANCE 
+        rideDistance - Total distance traveled by vehicles measured by meters.
+        swimDistance - Total distance traveled by swimming measured by meters.
+        walkDistance - Total distance traveled on foot measured by meters.
+  
+  ITEM COLLECTORS (INCL. HEALS)
+        heals - Number of healing items used.
+        boosts - Number of boost items used.
+        weaponsAcquired - Number of weapons picked up.
+
+#2. OVERALL PLAYER STATS
+Id - Player's Id
+killPoints - Kills-based external ranking of player. (Think of this as an Elo ranking where only kills matter.) If there is a value other than -1 in
+rankPoints, then any 0 in killPoints should be treated as a 'None'.
+rankPoints - Elo-like ranking of player. This ranking is inconsistent and is being deprecated in the API's next version, so use with caution. Value of -1 takes place of 'None'.
+winPoints - Win-based external ranking of player. (Think of this as an Elo ranking where only winning matters.) If there is a value other than -1 in rankPoints, then any 0 in winPoints should be treated as a 'None'.
+
+#3. GAME CHARACTERISTICS
+matchDuration - Duration of match in seconds.
+matchId - ID to identify match. There are no matches that are in both the training and testing set.
+matchType - String identifying the game mode that the data comes from. The standard modes are 'solo', 'duo', 'squad', 'solo-fpp', 'duo-fpp', and 'squad-fpp'; other modes are from events or custom matches.
+numGroups - Number of groups we have data for in the match.
+maxPlace - Worst placement we have data for in the match. This may not match with numGroups, as sometimes the data skips over placements.
+
+#4. OTHER
+longestKill - Longest distance between player and player killed at time of death. This may be misleading, as downing a player and driving away may lead to a large longestKill stat
+revives - Number of times this player revived teammates.
+vehicleDestroys - Number of vehicles destroyed.
+groupId - ID to identify a group within a match. If the same group of players plays in different matches, they will have a different groupId each time.
+
+#Our Data Set: Using our x-inputs, we will predict the Y-variable, winPlacePerc.
+Our y variable is a percentile winning placement, where 1 corresponds to 1st place, and 0 corresponds to last place in the match. It is calculated off of maxPlace, not numGroups, so it is possible to have missing chunks in a match.
+
+#Goal and Objective
+In Part A of our model, our primary goal is building a robust mechanism to predict percentile win placement, allowing players to rank themselves in the overall PUBG game. Currently, players can view their ranking amongst the other 100 players in one particular game but overall ranking is not publicized. In particular for professional or loyal players, this allows them to gain legitimacy and credentials in their gaming status. Additionally, players can track their progress in comparison to other players' improvements.  
+
+Alternatively, PubG developers can use this data to optimize game play. By understanding the probability of winning per player per game, the algorithm can use this data to understand the overall skill level of each player. This information allows PubG to allow players of any skill level to participate in a stimulating and enjoyable game. Each game played will rank the players' probability of winning the game. The players who consistently score in a defined threshold of the top percentile will be similarly grouped with each other in a more competitive pool. Conversely, those who are at a lower percentile will be able to play longer because they won't be killed as quickly by the pro players. Ultimately, this system will be applied by creating more competitive gaming environments for more skilled players and better skill development environments for first-time players. Players will be moved up and down the "pools" as they improve or get worse. 
+
+In Part B of our model, our secondary goal is to explore the strategies employed by top players. This exploratory exercise involves identifying players with high winning percentiles and analyzing their gameplay. Insights generated can be used as tips and tricks to help other players improve their strategies and skill.
+
+```{r}
+library(dplyr)
+library(magrittr)
+library(glmnet)
+library(data.table)
+library(ggplot2)
+library(caret)
+library(cowplot)
+```
+
+## Data Selection
+Our raw data set from Kaggle consisted of 4.4 million data points. This was extremely computationally taxing so we chose to parse it down. The first two things we did were:
+
+1. Balance the data: within our data set, there were more players with a win percentile near 0. Thus, we made our data more uniformally distributed by undersampling data points that were in the 0-0.1 percentile range. 
+2. Chose to make a system for only ranked players: Players that are ranked have an ELO score. Thus, all players with an ELO score of 0 were removed. This was chosen as a good subset of players as ranked players likely have played the game for longer and have more "matured", set strategies/gameplay styles. They could be easier to predict percentiles for over multiple games, if this model was to be actually implemented.  
+
+Finally, after this criteria was used to cut down our data points to around 1 million, we decided to randomly select 10,000 points to be able to run multiple models without crashing our computers.
+
+Additional chunks:
+#Parsing Down Our Data
+We will not include the dataset we parsed from, so we expect the below chunks to error out, and they won't be knit. This is because the initial dataset is 4.4M points - we cut it down to indivudual training, testing, and validation CSV's, but are leaving this here for posterity. They aren't needed for the models, which import the training and testing sets. 
+```{r}
+ eval = FALSE
+#Rerun with clean data from Edwina 
+dataSet <- read.csv("trainingSet.csv", header = TRUE)
+
+startTime <- Sys.time()
+row_sub <- apply(as.matrix(dataSet$winPoints), 1, function(row) all(row !=0))
+endTime <- Sys.time()
+runTime <- endTime - startTime
+
+dataSet <- dataSet[row_sub,]
+
+#Check bias of dependent variable
+hist(dataSet$winPlacePerc, main = "Distribution of Win Placement Percentages", xlab = "Percentage", col ="orange")
+
+#We realized that our data is heavily biased towards low winning percentiles. This can be attributed to the number of new or amateur players partake in the game. Therefore, we balacned by data by re-biasing  #Undersample 0.0-0.05
+row_sub <- apply(as.matrix(dataSet$winPlacePerc),1,function(score) all(score <= 0.05))
+trueRowSubset <- which(row_sub)
+average_0.05_1 <- round((dim(dataSet)[1] - length(trueRowSubset))/19)
+trueRowSubset <- sample(trueRowSubset,average_0.05_1,replace = FALSE)
+
+dataSet <- dataSet[-trueRowSubset,]
+hist(dataSet$winPlacePerc,main = "Distribution of Win Placement Percentages: Post-Rebiasing", xlab = "Percentage", col ="orange")
+
+```
+
+```{r}
+ eval = FALSE
+#Our team randomly selected 10,000 data points to be used in running our models. This data set has a significant number of data points, but is still within our computing power. 
+
+dataSet[,(names(dataSet)%in% c("rankPoints","Id"))] <- NULL
+
+#dataSubset <- subset(dataSet[1:1000,])
+dataSubsetNums <- sample(1:dim(dataSet)[1],20000,replace=FALSE)
+dataSubset <- subset(dataSet[dataSubsetNums,])
+
+#Clean groupID and turn into number of people in group
+dataSubset$groupId <- as.character(dataSubset$groupId)
+dataSubset$groupId <- as.factor(dataSubset$groupId)
+groupIdSummary <- dataSubset %>%
+  group_by(groupId) %>%
+  summarise(no_rows = length(groupId))
+numInGroup <- as.matrix(vector("integer",length = length(dataSubset$groupId)))
+
+dataSubset$groupId <- as.character(dataSubset$groupId)
+groupIdSummary <- as.data.frame(as.matrix(groupIdSummary))
+
+for(i in 1:length(dataSubset$groupId)){
+  index <- match(dataSubset$groupId[i],groupIdSummary[,1])
+  print(index)
+  numInGroup[i] <- groupIdSummary[index,2]
+}
+
+dataSubset <- cbind(numInGroup,dataSubset)
+dataSubset$numInGroup <- as.factor(dataSubset$numInGroup)
+dataSubset$groupId <- NULL
+
+#Kill match IDs
+matchIds <- dataSubset$matchId
+dataSubset$matchId <- NULL
+
+```
+
+```{r}
+ eval = FALSE
+#The team created individual.csv files for training/testing/validation. This ensures the same data points for each set which creates consistency across every model (we can more accurately compare errors). You do not need to run this to generate the CSV's - they should be in the ZIP file. 
+smallnum_samples <- dim(dataSubset)[1]
+sample_rate <- 0.9
+smallTraining <- sample(1:smallnum_samples,sample_rate*smallnum_samples,replace=FALSE)
+smallTrainingSet <- subset(dataSubset[smallTraining,])
+trainX <- smallTrainingSet[, names(smallTrainingSet) != 'winPlacePerc']
+trainY <- smallTrainingSet[,"winPlacePerc"]
+
+validSRate <- 5/9
+smallValidation <- sample(1:dim(smallTrainingSet)[1],validSRate*dim(smallTrainingSet)[1],replace=FALSE)
+smallValidationSet <- subset(smallTrainingSet[smallValidation,])
+validX <- smallValidationSet[,names(smallValidationSet) != 'winPlacePerc']
+validY <- smallValidationSet[,"winPlacePerc"]
+smallTrainingSet <- smallTrainingSet[-smallValidation,]
+
+smallTesting <- setdiff(1:smallnum_samples,smallTraining)
+smallTestingSet <- subset(dataSubset[smallTesting,])
+testX <- smallTestingSet[, names(smallTestingSet) != 'winPlacePerc']
+testY <- smallTestingSet[,"winPlacePerc"]
+```
+
+# Exploration of Data
+#Initial Data Visualization + Plots
+```{r}
+library(ggplot2)
+dataSubset <- read.csv("validationSet.csv", header=T)
+hist(dataSubset$winPlacePerc)
+#kills-winPlacePerc
+ggplot(dataSubset, aes(y = winPlacePerc, x=kills))+ geom_point(shape=1)+ geom_smooth(span=0.1) ## More kills = more likely to win, but it levels off 
+## Generally, more kills translates to higher winning percentile. However, there are players ranked higher in probability of winning with only a few or almost no kills. This can be attributed to the battle royale style, in which the winner only has to kill the last person standing. Therefore, a strategy some players employ is hiding until only one or two players remain in the game. This could increase their likelihood of survival and allow them to win the game with less kills. 
+
+#heals-winPlacePerc
+ggplot(dataSubset, aes(y = winPlacePerc, x=heals))+ geom_point(shape=1)+ geom_smooth(span=0.1) ## More heals = more wins, but its not as clear
+## Generally, more heals allows players to stay in the game longer, enabling them to increase their proability of winning. However, the relationship is not extremely clear. Overall, heals is dependent on the number of "Band-aids" players have to heal themsleves or if their team members (only in a group match) have healing items to revive them. Therefore, it is not necessarily attributed to the skill level of the player but the number of healing items that they were able to collect. In addition, there is an element of luck because: 1.healing items are not always easily found and 2. if you happen to land in an area where there is a high density of players, it may be harder to collect items because more players are competing for them and you have to ward off the threat of being shot.
+
+#weaponsAcquired-winPlacePerc
+ggplot(dataSubset, aes(y = winPlacePerc, x=weaponsAcquired))+ geom_point(shape=1)+ geom_smooth(span=0.1) 
+## It appears a player's likelihood of winning increases as he/she acquires more weapons. This relates to the game as players are encouraged to seek out better weapons throughout the game. Therefore, an active player looking for good weapons would be likely to have a more powerful and strategic weapon to enable kills. This positive relationship appears mostly linear up to 10 weapons acquired, at which point acquiring another weapon does not significantly contribute to winning.
+
+#walkDistance-winPlacePerc
+ggplot(dataSubset, aes(y = winPlacePerc, x=walkDistance))+ geom_point(shape=1)+ geom_smooth(span=0.1) 
+
+## Generally, the more distance walked increases the likelihood of winning. We would assume a more proactive player who generally seeks weapons, good hiding spots, or other players to kill tends to be more equiped, protected, or confident in their shooting ability. Therefore, he/she is able to stay in the game longer. Additionally, as the game continues, the map shrinks, which forces players to move and congregate in a smaller area. Therefore, the longer the player is in the game, the more he/she is forced to move, especially if the player was initially situated near the outskirts of the map. However, there is a drop-off point at around 5000 on the x-axis in which more distance does not correlate with higher winning percentile. This line of best fit could be skewed by the specific data point on the very right side of the graph in which a player who walked 10,000 in distance did not yield a higher chance of winning. 
+```
+
+```{r}
+scaler <- function(x) {(x-min(x))/(max(x)-min(x))}
+numCols <- dim(dataSubset)[1]
+for(i in 1:numCols){
+  if(is.factor(dataSubset[,i]) == FALSE){
+    dataSubset[,i] <- scaler(dataSubset[,i])
+  } else{
+    dataSubset[,i] <- as.numeric(dataSubset[,i])
+  }
+}
+
+
+correlation <- as.matrix(dataSubset)
+library(corrplot)
+corrplot(cor(correlation),method = "color",number.cex = 7/ncol(dataSubset), tl.cex = 0.7) 
+## It seems kills is highly correlated to wins, and KillPlace is highly correlated to almost anything. Match type and number of people in a group, as well as swim distance, road kills and team kills seem to have a weak correlation to most of the data, and a weak correlation to winning, meaning that they may not be accurate predictors.
+```
+
+## Time to model
+```{r}
+#Read Files
+validationSet <- read.csv("validationSet.csv")
+trainingSet <- read.csv("trainingSet.csv")
+testingSet <- read.csv("testingSet.csv")
+
+head(validationSet)
+head(trainingSet)
+head(testingSet)
+
+#We deleted all identification features that did not add to predictive ability. 
+
+#Delete "X"
+validationSet$X <- NULL
+trainingSet$X <- NULL
+testingSet$X <- NULL
+
+#Delete "matchId"
+validationSet$matchId <- NULL
+trainingSet$matchId <- NULL
+testingSet$matchId <- NULL
+
+#Delete "groupId"
+validationSet$groupId <- NULL
+trainingSet$groupId <- NULL
+testingSet$groupId <- NULL
+
+```
+
+#Model 1: Random Forest 
+```{r}
+ForestTrainingSet <- trainingSet
+ForestValidationSet <- validationSet
+ForestTestingSet <- testingSet
+
+head(ForestTrainingSet)
+head(ForestValidationSet)
+
+#load the random forest library; needs to be installed if not done already
+library(randomForest)
+
+#Train a random forest using the training set data
+RandForestModel <- randomForest(winPlacePerc~., data = ForestTrainingSet)
+
+#Plot the Error (MSE) as a function of the number of trees
+plot(RandForestModel)
+```
+```{r}
+#Prune the tree 
+RandForestModel <- randomForest(winPlacePerc~., data = ForestTrainingSet, ntree=60)
+RandForestModel
+```
+```{r}
+#Test on Testing Set
+# Perform prdictions for the testing set
+predictions <- predict(RandForestModel,ForestTestingSet)
+
+# Calculate the error as the difference between the prediction and the actual
+error = predictions - ForestTestingSet$winPlacePerc
+
+# Calcuate the MSE and MAE
+mse <- mean(error^2)
+mae <- mean(abs(error))
+
+mse #0.1%
+mae #7.4%
+```
+
+```{r}
+#Test on Validation Set
+# Perform predictions for the testing set
+predictions <- predict(RandForestModel, ForestValidationSet)
+
+# Calculate the error as the difference between the prediction and the actual
+error = predictions - ForestValidationSet$winPlacePerc
+
+# Calcuate the MSE and MAE
+mse <- mean(error^2)
+mae <- mean(abs(error))
+
+mse #0.09%
+mae #7.15%
+```
+```{r}
+#Plot actual vs predicted
+plot(ForestValidationSet$damageDealt, ForestValidationSet$winPlacePerc,pch=20,col="red")
+points(ForestValidationSet$damageDealt, predictions,pch=20,col="blue")
+```
+Overall, a Random Forest worked well for our data set. The pros of this model are that it is reliable and easy to use, it handles categorical features well, and it reduces variance when compared to a regular decision tree model. In many cases the results are hard to visualize and interpret, which is the main con of this model, along with its ability to easily be overfit. This model did not give us the lowest error value of all the models, clocking in at 7.3%,  but is quick and easy to run, and would be useful when time may be a factor. 
+
+#Model 2: Logistic Regression
+
+```{r}
+#Read Files
+validationSet <- read.csv("validationSet.csv")
+trainingSet <- read.csv("trainingSet.csv")
+testingSet <- read.csv("testingSet.csv")
+library(dummies)
+
+#Import training set 
+trainingSet <- read.csv("trainingSet.csv", header = TRUE) 
+testingSet <- read.csv("testingSet.csv", header = TRUE) 
+validationSet <- read.csv("validationSet.csv",header=TRUE)  
+#Aggregate sets 
+bigSet <- rbind(trainingSet,testingSet,validationSet)  
+#Remove X, factor numInGroup 
+bigSet$X <- NULL 
+bigSet$numInGroup <- as.factor(bigSet$numInGroup)  
+#Dummy factors 
+matchDummies <- dummy(bigSet$matchType) 
+groupDummies <- dummy(bigSet$numInGroup) 
+bigSet <- cbind(bigSet,matchDummies,groupDummies) 
+bigSet$matchType <- NULL 
+bigSet$numInGroup <- NULL  
+#Resplit  
+trainingSet <- bigSet[1:8000,] 
+testingSet <- bigSet[8001:10000,] 
+validationSet <- bigSet[10001:20000,]
+
+head(validationSet)
+head(trainingSet)
+head(testingSet)
+
+LogtrainSet <- trainingSet
+LogTestingSet <- testingSet
+LogValidationSet <- validationSet
+```
+We set the correlation threshold to 0.6 rather than 0.4. Most variables are highly dependent and we wanted to identify the ones with the highest colinearity first as they have more influence on each other. Based on the output, we grouped variables into two models. If two variables had strong correlation, one would go into Model A and another into Model B. Then we will compare the two absolute mean error to see which one has higher predictability power. 
+
+```{r}
+#Create correlation matrix to check for collinearity. We want to build robust models in which x-variables are independent of each other to reach the most optimal predictability. 
+correlation_matrix<- round(cor(LogtrainSet[,1:39]),2)
+CorMatrix_DF <- as.data.frame(as.table(correlation_matrix))
+CorMatrix_DF
+CarMatrix_subset <- subset(CorMatrix_DF,abs(Freq) >.6 & abs((Freq)<.999))
+CarMatrix_subset
+```
+
+Model A
+```{r}
+#set 1: boosts, damageDealt, numInGroup1, matchTypesolo-fpp
+#Exclude: walkDistance, DBNOs, headshotKills, killPlace, kills, killStreaks, numInGroup2, maxPlace, numGroups
+ 
+#Apply logistic regression
+LogReg <- glm(winPlacePerc~numInGroup1+assists+boosts+damageDealt+heals+longestKill+matchDuration+revives+rideDistance+roadKills+swimDistance+teamKills+vehicleDestroys+weaponsAcquired+winPoints+`matchTypenormal-solo-fpp`+`matchTypenormal-squad-fpp`+`matchTypesolo`+`matchTypesquad`+`matchTypesquad-fpp`+`matchTypesolo-fpp`
+, data = LogtrainSet, family=quasibinomial(logit))
+
+summary(LogReg)
+```
+
+```{r}
+#Remove P-values above 0.05 as they are not significant. Remove vehicleDestroys, roadKills, numInGroup1, damageDealt, matchTypesolo. Although the variables should be taken out one by one, the p-value is extremely large and taking the x-varaibles one at a time would not significantly change its current P-value. Therefore, variables that were insignificant before are highly unlikely to become significant. 
+
+#Apply logistic regression
+FinalLogReg <- glm(winPlacePerc~assists+boosts+heals+longestKill+matchDuration+revives+rideDistance+swimDistance+teamKills+weaponsAcquired+winPoints+`matchTypenormal-solo-fpp`+`matchTypenormal-squad-fpp`+`matchTypesquad`+`matchTypesquad-fpp`+`matchTypesolo-fpp`
+, data = LogtrainSet, family=quasibinomial(logit))
+
+summary(FinalLogReg)
+
+```
+
+```{r}
+#Predict with model
+predictions <-predict(FinalLogReg, LogTestingSet, type = "response")
+
+# Calculate the error as the difference between the prediction and the actual
+error <- predictions - LogTestingSet$winPlacePerc
+
+# Calcuate the MSE and MAE
+mse <- mean(error^2)
+mse #3.1%
+
+mae <- mean(abs(error))
+mae #14%
+
+```
+
+The absolute mean error is around 14% for this model. Plotting Predicted (Blue) and Actual (Red) data, we can see the predictability of this is good. The actual and predicted follow the same trend and individual data points are close to each other. Additionally, there is no direct overlap; in areas of lower damage dealt, the predictions are not as accurate in determining the winPlacePerc. Despite this, the model quality is fairly good as we are neither overfitting or underfitting.
+
+```{r}
+plot(LogTestingSet$damageDealt, LogTestingSet$winPlacePerc,pch=20,col="red") ## Red is actual, Blue is predicted 
+points(LogTestingSet$damageDealt, predictions,pch=20,col="blue")
+```
+
+Model B
+```{r}
+#set 2: walkDistance, DBNOs, headshotKills, killPlace, kills, killStreaks, numInGroup2, maxPlace, numGroups
+#Exclude: boosts, damageDealt, numInGroup1, matchTypesolo-fpp
+ 
+#Apply logistic regression
+LogReg2 <- glm(winPlacePerc~assists+heals+longestKill+matchDuration+revives+rideDistance+roadKills+swimDistance+teamKills+vehicleDestroys+weaponsAcquired+winPoints+`matchTypenormal-solo-fpp`+`matchTypenormal-squad-fpp`+`matchTypesquad`+`matchTypesquad-fpp`+`matchTypesolo-fpp`+walkDistance+DBNOs+headshotKills+killPlace+ kills+killStreaks+numInGroup2+maxPlace+numGroups
+, data = LogtrainSet, family=quasibinomial(logit))
+
+summary(LogReg2)
+```
+```{r}
+#Remove P-values above 0.05 as they are not significant. Remove headshotKills, longestKill, roadKills, VehicleDestroys,matchTypesolo-fpp, kills
+
+#Apply logistic regression
+FinalLogReg2 <- glm(winPlacePerc~assists+heals+longestKill+matchDuration+revives+rideDistance+roadKills+swimDistance+teamKills+vehicleDestroys+weaponsAcquired+winPoints+`matchTypenormal-solo-fpp`+`matchTypenormal-squad-fpp`+`matchTypesquad`+`matchTypesquad-fpp`+walkDistance+DBNOs+headshotKills+killPlace+killStreaks+numInGroup2+maxPlace+numGroups
+, data = LogtrainSet, family=quasibinomial(logit))
+
+summary(FinalLogReg2)
+
+```
+
+```{r}
+#Predict with model
+predictions <-predict(FinalLogReg2, LogTestingSet, type = "response")
+
+# Calculate the error as the difference between the prediction and the actual
+error <- predictions - LogTestingSet$winPlacePerc
+
+# Calcuate the MSE and MAE
+mse <- mean(error^2)
+mse #1.4%
+
+mae <- mean(abs(error))
+mae #8.9%
+
+```
+
+The asbolute mean error is around 8.9% for this model, a lower error rate by around 5% compared to the previous model. This means that x-variables like walkDistance, DBNOs, and killStreaks are stronger predictors of player percentile of winning than x-variables used in the first model. Plotting Predicted (Blue) and Actual (Red) data, we can see the predictability of this is improved good. In areas of lower damage dealt, we see more overlap between blue and red compared to Model A, indicated this model can more accurately predict the winPlacePerc for damageDealt. Overall, 8.9% is a fairly good rate. 
+
+```{r}
+plot(LogTestingSet$damageDealt, LogTestingSet$winPlacePerc,pch=20,col="red") ## Red is actual, Blue is predicted 
+points(LogTestingSet$damageDealt, predictions,pch=20,col="blue")
+```
+
+K-Fold cross validation on Validation Set
+```{r}
+install.packages("FNN")
+library(FNN)
+```
+
+```{r}
+#initialize a vectore to store all the errors
+AllErrors=c()
+for(fold in 1:5)
+{
+#Get Training at Testing sets
+training <- sample(1:num_samples, sampling.rate * num_samples, replace=FALSE)
+trainingSet <- subset(LogValidationSet[training, ])
+testing <- setdiff(1:num_samples,training)
+testingSet <- subset(LogValidationSet[testing, ])
+# Get the features of the training set
+trainingfeatures <- subset(trainingSet, select=c(-winPlacePerc))
+# Get the labels of the training set
+traininglabels <- trainingSet$winPlacePerc
+# Get the features of the testing set
+testingfeatures <- subset(testingSet, select=c(-winPlacePerc))
+#Calculate the error
+predictions = knn.reg(trainingfeatures,testingfeatures,traininglabels,k=3)
+error = predictions$pred - testingSet$winPlacePerc
+mae <-  mean(abs(error))
+print(mae)
+AllErrors[fold] = mae
+}
+```
+Average Error (MAE) Calcuation 
+```{r}
+#Get the Average Error
+AverageError = mean(AllErrors)
+AverageError #11.4%
+```
+
+The logistic regression is a simple to use and a fairly robust model with an average error rate of 11.4% The limitations of this model include the biases that could be incorporated into model building. We decided which x-variables will be put into the model; therefore, the possibilities of which variables to input is subjective to the individual. We manually selected which variables to put into which model to avoid collinearity; however, there could be more possibilities of x-variable sets than just Model A and B. Additionally, in the correlation table, we could either have identified more variables that were correlated betwen +/-0.4 and +/-0.6 rather than creating the threshold of 0.6. This may have identified more collinearity between variables; by separating these variables, a more accurate model could have been produced. 
+
+# Model 3: Neural Network 
+Re-load the training and testing set. 
+```{r}
+
+trainingSet <- read.csv("trainingSet.csv", header = TRUE)
+head(trainingSet)
+trainingSet$X <- NULL
+trainingSet$numInGroup <- as.factor(trainingSet$numInGroup)
+
+testingSet <- read.csv("testingSet.csv", header = TRUE)
+testingSet$X <- NULL
+testingSet$numInGroup <- as.factor(testingSet$numInGroup)
+```
+
+Normalizing the dataset. 
+```{r}
+#Scale all numeric features. Turn factors into numerics
+library(neuralnet)
+scaler <- function(x) {(x-min(x))/(max(x)-min(x))} ## this function will just normalize the data. 
+
+numCols <- dim(testingSet)[2]
+for(i in 1:numCols){
+  if(is.factor(testingSet[,i]) == FALSE){
+    testingSet[,i] <- scaler(testingSet[,i])
+  } else{
+    testingSet[,i] <- as.numeric(testingSet[,i])
+  }
+}
+
+
+numCols <- dim(trainingSet)[2]
+for(i in 1:numCols){
+  if(is.factor(trainingSet[,i]) == FALSE){
+    trainingSet[,i] <- scaler(trainingSet[,i])
+  } else{
+    trainingSet[,i] <- as.numeric(trainingSet[,i])
+  }
+}
+
+
+
+```
+
+Tuning a NN for learning rate and nodes: I would not run this!! - It will take ~3-4 hours to run. I noted the correct tuning parameters in comments, and I found them by plotting the error vs learning rate and # of nodes. This model also has a tendancy to error out because it cannot converge, forcing it to be rerun, which is a byproduct of the faulty neuralnet package. 
+
+```{r}
+
+library(neuralnet)
+trainingSet$X <- NULL 
+testingSet$X <- NULL
+
+trainingSet$groupId <- NULL 
+testingSet$groupId<- NULL
+
+
+trainingSet$matchId <- NULL 
+testingSet$matchId<- NULL
+
+
+## the below function is a loop that will plot the error of a neural network with its learning rate and a number of nofes nodes, allowing me to see the best learning rate at each node value, and select the correct parameters for the final model
+optNodeNum <- 0
+nodeLowestMSE <- 1
+overallLowestMSE <- 1
+MSEs <- vector(mode = "logical", 10)
+learnings <- vector(mode="logical",9)
+optLearn <- 0
+for(l in 1:9){
+  print("New learning rate")
+  for(i in 1:8){ ## changed this too 
+    print(i)
+    trainNN <- neuralnet(winPlacePerc ~ numInGroup + assists + boosts + damageDealt + DBNOs+headshotKills + heals + killPlace + killPoints + kills + killStreaks + longestKill + matchDuration + matchType + maxPlace + numGroups + revives + rideDistance + roadKills + swimDistance + teamKills + vehicleDestroys + walkDistance + weaponsAcquired + winPoints, data = trainingSet,
+                        hidden = i,
+                        err.fct = "sse",
+                        linear.output = FALSE,
+                        learningrate = l/10,
+                        lifesign= "full",
+                        threshold = 0.2,
+                        stepmax = 100000) ## had to change to make sure this model runs to completion 
+    
+    nn.results <- compute(trainNN, testingSet[,1:25])
+    nn.results <- as.numeric(unlist(nn.results[[2]]))
+    nn.error <- nn.results - testingSet[,26]
+    nn.RMSE <- mean(nn.error)
+    MSEs[i] <- nn.RMSE
+    if(nn.RMSE < nodeLowestMSE){
+      optNodeNum <- i
+      nodeLowestMSE <- nn.RMSE
+    }
+    print(i)
+  }
+  learnings[l] <- nodeLowestMSE
+  if(nodeLowestMSE < overallLowestMSE){
+    optLearn <- l/10
+    overallLowestMSE <- nodeLowestMSE
+  }
+  print(l)
+}
+plot(trainNN)
+
+par(mfrow = c(1,2))
+plot(MSEs, main = "NN Performance Relative to Nodes in Hidden 1", type = "b", xlab= "Number of Nodes", ylab = "MSE")
+plot(learnings, main = "NN Performance Relative to Learning Rate", type = "b", xlab= "Learning Rate (/10)", ylab = "MSE")
+
+## 9 nodes, learning of 0.6
+```
+
+Final Run & some visualization with the learning rates and nodes given by the above tuning model. 
+```{r}
+## Final Model with 3 nodes and a learning rate of 0.5
+library(neuralnet)
+
+
+finalNN <- neuralnet(winPlacePerc ~   numInGroup + assists + boosts + damageDealt + DBNOs+headshotKills + heals + killPlace + killPoints + kills + killStreaks + longestKill + matchDuration + matchType + maxPlace + numGroups + revives + rideDistance + roadKills + swimDistance + teamKills + vehicleDestroys + walkDistance + weaponsAcquired + winPoints, data = trainingSet,
+                     hidden = 9,
+                     err.fct = "sse",
+                     linear.output = FALSE,
+                     learningrate = 0.6,
+                     threshold = 0.05,
+                     stepmax = 100000)
+
+
+head(testingSet)
+## Predicting and computing error values 
+nn.results <- compute(finalNN, testingSet[,1:25]) ## Making final predictions 
+nn.results <- as.numeric(unlist(nn.results[[2]]))
+nn.error <- nn.results - testingSet[,26]
+absMeanError <- mean(abs(nn.error))
+plot(finalNN)
+absMeanError ## error of  0.0755
+
+##plotting predicted vs actual 
+plot(testingSet$damageDealt, testingSet$winPlacePerc,pch=20,col="red") ## Red is actual, Blue is predicted 
+points(testingSet$damageDealt, nn.results,pch=20,col="blue")
+
+
+```
+
+Overall, this model performed well. Given the large size and complexity of the problem, a Neural Network is a good option as it is able to learn from all of the data and take every variable into account. The low error rate (~7.55%) compared to the other models indicate that it is both accurate and appropriate. The main issue with this model is the amount of time it took to tune. Theoretically the error could be lower given more time to tune, as well as the ability to tune for the number of layers in the model. Unfortunatley running even the above basic tuning took about 4 hours, so further tuning may not be feasible for this model. Additionally, the R package neuralnet is severly limited, and has a tendancy to often crash and error out, despite being coded correctly. This simply added additional computing time, as the model had to be tuned to work around the constraints of the package. Next, we will cross validate to make sure this result isn't an outlier. Given more time and computing power, we would have liked to use tensorflow instead, but that will not address the computational limits keeping this model from being tuned. We would have liked to tune this and validate the error using a K-Fold validation, but similarly this would increase the time necessary to run the model exponentially, and therefore is not feasible.Thus, this model prone to potential overfitting. We would be hesitant to use this model for a real world application on this basis, as the error cannot be confidently stated without some form of cross validation. 
+
+## Model 4: KNN (with regression)
+KNN (with regression)
+```{r}
+#KNN
+testingSet<-read.csv("testingSet.csv", header=TRUE)
+trainingSet<-read.csv("trainingSet.csv", header=TRUE)
+validationSet<-read.csv("validationSet.csv", header=TRUE)
+bigSet <- rbind(trainingSet,testingSet,validationSet)
+bigSet$X <- NULL #Remove X
+
+bigSet$numInGroup <- as.factor(bigSet$numInGroup) #Factor numInGroup
+
+#Dummy factors
+library("dummies")
+matchDummies <- dummy(bigSet$matchType)
+groupDummies <- dummy(bigSet$numInGroup)
+bigSet <- cbind(bigSet,matchDummies,groupDummies)
+bigSet$matchType <- NULL
+bigSet$numInGroup <- NULL
+
+#Resplit 
+trainingSet <- bigSet[1:8000,]
+testingSet <- bigSet[8001:10000,]
+validationSet <- bigSet[10001:20000,]
+
+#Normalize the data
+scaler <- function(x) {(x-min(x))/(max(x)-min(x))}
+numcol<-ncol(bigSet)
+numrow<-nrow(bigSet)
+for(col in 1:numcol){
+  if(is.numeric(bigSet[,col]) == TRUE | is.integer(bigSet[,col]) == TRUE){
+    bigSet[1:numrow,col]<-scaler(bigSet[1:numrow,col])
+  }
+}
+
+#Resplit 
+trainingSet <- bigSet[1:8000,]
+testingSet <- bigSet[8001:10000,]
+validationSet <- bigSet[10001:20000,]
+
+#Get rid of correlated variables - Note: I tried this approach and it did not work well
+#correlation_matrix<- round(cor(trainingSet[,1:23]),2)
+#CorMatrix_DF <- as.data.frame(as.table(correlation_matrix))
+#CorMatrix_DF
+#CarMatrix_subset <- subset(CorMatrix_DF,abs(Freq) >.6 & abs((Freq)<.999))
+#CarMatrix_subset
+#CarMatrix_subset<-CarMatrix_subset[order(abs(CarMatrix_subset[,3]),decreasing=TRUE),]
+
+#getRid<-c(CarMatrix_subset[1,1])
+#trainingfeatures<-subset(trainingSet,select=c(-winPlacePerc,-getRid))
+#traininglabels<-trainingSet$winPlacePerc
+#testingfeatures<-subset(testingSet,select=c(-winPlacePerc,-getRid))
+  
+#predictions=knn.reg(trainingfeatures,testingfeatures,traininglabels,k=8)
+#error = predictions$pred - testingSet$winPlacePerc
+#error = mean(abs(error))
+#error
+
+#getRid2<-c(CarMatrix_subset[1,2])
+#trainingfeatures2<-subset(trainingSet,select=c(-winPlacePerc,-getRid2))
+#traininglabels2<-trainingSet$winPlacePerc
+#testingfeatures2<-subset(testingSet,select=c(-winPlacePerc,-getRid2))
+  
+#predictions2=knn.reg(trainingfeatures2,testingfeatures2,traininglabels2,k=8)
+#error2 = predictions2$pred - testingSet$winPlacePerc
+#error2 = mean(abs(error))
+#error2
+
+library(FNN)
+AllErrors<-c(0,0,0,0,0,0,0,0,0,0)
+numFold<-5
+
+for(fold in 1:numFold){
+  #Get Training at Testing sets
+  num_samples = dim(trainingSet)[1]
+  sampling.rate = 0.8
+  training <- sample(1:num_samples, sampling.rate * num_samples, replace=FALSE)
+  trainingSetValidation <- subset(trainingSet[training, ])
+  testing <- setdiff(1:num_samples,training)
+  testingSetValidation <- subset(trainingSet[testing, ])
+  for(j in 1:10){
+    trainingfeatures<-subset(trainingSetValidation,select=c(-winPlacePerc))
+    traininglabels<-trainingSetValidation$winPlacePerc
+    testingfeatures<-subset(testingSetValidation,select=c(-winPlacePerc))
+  
+    predictions=knn.reg(trainingfeatures,testingfeatures,traininglabels,k=j)
+    error = predictions$pred - testingSetValidation$winPlacePerc
+    error = mean(abs(error))
+    AllErrors[j]<-AllErrors[j]+error
+  }
+}
+
+AllErrors<-AllErrors/numFold
+bestk<-which.min(AllErrors)
+
+#Final model
+trainingfeatures<-subset(trainingSet,select=c(-winPlacePerc))
+traininglabels<-trainingSet$winPlacePerc
+testingfeatures<-subset(validationSet,select=c(-winPlacePerc))
+predictionsFINAL=knn.reg(trainingfeatures,testingfeatures,traininglabels,k=bestk)
+error = predictionsFINAL$pred - validationSet$winPlacePerc
+error = mean(abs(error))
+error
+  
+#Note: it doesn't matter if you unscale winPlacePerc because it is already scaled between 0 and 1
+plot(validationSet$damageDealt, validationSet$winPlacePerc,pch=20,col="red") ## Red is actual, Blue is predicted 
+points(validationSet$damageDealt,predictionsFINAL$pred,pch=20,col="blue")
+```
+
+Our K-nearest neighbors (KNN) model assigns unlabeled data with the average response from the "K" nearest neighbours/data points and predicts for continuous data (win percentile). The advantage of using KNN is that it is non-parametric and makes no assumptions about the underlying data distribution. In addition, it is less computationally taxing relative to other machine learning methods, but still effective with large data. However, KNN is very expensive if the model has to be rerun for a new data point; to assign a value, the model calculates the distance between the new data point and all other data points so that it can rank and determine what the nearest neighbours are. This high memory requirement only gets more worse as the data set gets larger. Thus, this model would not be very practical if implemented in real life. In addition, this model is difficult to visualize and interpret as there is no way to isolate each variable's effect on the output. Distances between points can also be calculated in numerous ways, and it is difficult to pinpoint the best methodology. Finally, KNN is sensitive to irrelevant features and scaling so it requires thoughtful data processing/cleaning; we initially needed to remove insignificant variables and normalize data points. 
+For our model, we decided to not remove any variables as our analysis for logistic regression and linear regression indicated that most variables were significant. One of the things we tried to explore was removing correlated variables, as we did not want the distance calculation to be skewed. However, when we tried to take variables out one-by-one, we had a difficult time choosing as the error rates would not change so it was not clear which variables should be removed. Online, we could not find definitively how much multicollinearity would affect the error. Conceptually, we think it would make a difference as correlated variables would be "amplified" but we were unsure of how to remove variables. In the end, we ran the model with all the variables. We also added binary variables and did not scale them as they were already between 0 and 1. For all integer and numeric data, we scaled them to 0-1.We turned for the number of k-nearest neighbours that would lead to lowest average error through k-fold cross validation.
+
+Its error value was 8%, which is solid, but not the best of all models we ran. In addition, we are not sure of the impact that correlated variables had on this error.
+
+## Model 5: Linear Regression
+The following is mostly housekeeping stuff, installing libraries, labelling and splitting off sets, etc. Custom MAE function required to input as a metric for some of the models that we initially ran, although it was not used in the final iteration of these models as we opted for caret's train function due to ease of implementation of cross validation.
+```{r}
+library(dplyr)
+library(magrittr)
+library(glmnet)
+library(data.table)
+library(ggplot2)
+library(caret)
+library(cowplot)
+library(xgboost)
+library(Metrics)
+library(caret)
+library(dummies)
+library(car)
+#Import training set
+trainingSet <- read.csv("trainingSet.csv", header = TRUE)
+testingSet <- read.csv("testingSet.csv", header = TRUE)
+validationSet <- read.csv("validationSet.csv",header=TRUE)
+
+#Aggregate sets
+bigSet <- rbind(trainingSet,testingSet,validationSet)
+
+#Remove X, factor numInGroup
+bigSet$X <- NULL
+bigSet$numInGroup <- as.factor(bigSet$numInGroup)
+
+#Dummy factors
+matchDummies <- dummy(bigSet$matchType)
+groupDummies <- dummy(bigSet$numInGroup)
+bigSet <- cbind(bigSet,matchDummies,groupDummies)
+bigSet$matchType <- NULL
+bigSet$numInGroup <- NULL
+
+#Resplit 
+trainingSet <- bigSet[1:8000,]
+testingSet <- bigSet[8001:10000,]
+validationSet <- bigSet[10001:20000,]
+
+#Define trainX and trainY
+trainX <- trainingSet[, names(trainingSet) != 'winPlacePerc']
+trainY <- trainingSet[,"winPlacePerc"]
+
+#Define testX and testY
+testX <- testingSet[, names(testingSet) != 'winPlacePerc']
+testY <- testingSet[,"winPlacePerc"]
+
+#Define validX and validY
+validX <- validationSet[,names(validationSet) != 'winPlacePerc']
+validY <- validationSet[,"winPlacePerc"]
+
+#Define XGB compliant matrices
+dTrain <- xgb.DMatrix(data = data.matrix(trainX), label = trainY)
+dTest <- xgb.DMatrix(data = data.matrix(testX), label = testY)
+dValid <- xgb.DMatrix(data = data.matrix(validX), label = validY)
+watchlist = list(train = dTrain, test = dTest)
+
+custMAE <- function(preds, dTrain){
+  labels <- xgboost::getinfo(dTrain,"label")
+  numLabs <- as.numeric(labels)
+  numPreds <- as.numeric(preds)
+  error <- mae(actual = numLabs, predicted = numPreds)
+  return(list(metric = "custMAE", value = error))
+}
+
+#Import training set
+trainingSet <- read.csv("trainingSet.csv", header = TRUE)
+testingSet <- read.csv("testingSet.csv", header = TRUE)
+validationSet <- read.csv("validationSet.csv",header=TRUE)
+
+#Aggregate sets
+bigSet <- rbind(trainingSet,testingSet,validationSet)
+
+#Remove X, factor numInGroup
+bigSet$X <- NULL
+bigSet$numInGroup <- as.factor(bigSet$numInGroup)
+
+#Dummy factors
+matchDummies <- dummy(bigSet$matchType)
+groupDummies <- dummy(bigSet$numInGroup)
+bigSet <- cbind(bigSet,matchDummies,groupDummies)
+bigSet$matchType <- NULL
+bigSet$numInGroup <- NULL
+
+#Resplit 
+trainingSet <- bigSet[1:8000,]
+testingSet <- bigSet[8001:10000,]
+validationSet <- bigSet[10001:20000,]
+
+#Define trainX and trainY
+trainX <- trainingSet[, names(trainingSet) != 'winPlacePerc']
+trainY <- trainingSet[,"winPlacePerc"]
+
+#Define testX and testY
+testX <- testingSet[, names(testingSet) != 'winPlacePerc']
+testY <- testingSet[,"winPlacePerc"]
+
+#Define validX and validY
+validX <- validationSet[,names(validationSet) != 'winPlacePerc']
+validY <- validationSet[,"winPlacePerc"]
+
+#Define XGB compliant matrices
+dTrain <- xgb.DMatrix(data = data.matrix(trainX), label = trainY)
+dTest <- xgb.DMatrix(data = data.matrix(testX), label = testY)
+dValid <- xgb.DMatrix(data = data.matrix(validX), label = validY)
+watchlist = list(train = dTrain, test = dTest)
+
+custMAE <- function(preds, dTrain){
+  labels <- xgboost::getinfo(dTrain,"label")
+  numLabs <- as.numeric(labels)
+  numPreds <- as.numeric(preds)
+  error <- mae(actual = numLabs, predicted = numPreds)
+  return(list(metric = "custMAE", value = error))
+}
+
+```
+
+
+```{r}
+###Linear Regression###
+##Pre-processing
+#Import training set
+trainingSet <- read.csv("trainingSet.csv", header = TRUE)
+testingSet <- read.csv("testingSet.csv", header = TRUE)
+validationSet <- read.csv("validationSet.csv",header=TRUE)
+
+#Aggregate sets
+bigSet <- rbind(trainingSet,testingSet,validationSet)
+
+#Remove X, factor numInGroup
+bigSet$X <- NULL
+bigSet$numInGroup <- as.factor(bigSet$numInGroup)
+
+#Dummy factors
+matchDummies <- dummy(bigSet$matchType)
+groupDummies <- dummy(bigSet$numInGroup)
+bigSet <- cbind(bigSet,matchDummies,groupDummies)
+bigSet$matchType <- NULL
+bigSet$numInGroup <- NULL
+
+#Resplit 
+trainingSet <- bigSet[1:8000,]
+testingSet <- bigSet[8001:10000,]
+validationSet <- bigSet[10001:20000,]
+
+#Define trainX and trainY
+trainX <- trainingSet[, names(trainingSet) != 'winPlacePerc']
+trainY <- trainingSet[,"winPlacePerc"]
+
+#Define testX and testY
+testX <- testingSet[, names(testingSet) != 'winPlacePerc']
+testY <- testingSet[,"winPlacePerc"]
+
+#Define validX and validY
+validX <- validationSet[,names(validationSet) != 'winPlacePerc']
+validY <- validationSet[,"winPlacePerc"]
+
+#Define XGB compliant matrices
+dTrain <- xgb.DMatrix(data = data.matrix(trainX), label = trainY)
+dTest <- xgb.DMatrix(data = data.matrix(testX), label = testY)
+dValid <- xgb.DMatrix(data = data.matrix(validX), label = validY)
+watchlist = list(train = dTrain, test = dTest)
+
+custMAE <- function(preds, dTrain){
+  labels <- xgboost::getinfo(dTrain,"label")
+  numLabs <- as.numeric(labels)
+  numPreds <- as.numeric(preds)
+  error <- mae(actual = numLabs, predicted = numPreds)
+  return(list(metric = "custMAE", value = error))
+}
+
+trainingSetLM <- trainingSet
+testingSetLM <- testingSet
+validationSetLM <- validationSet
+bigSetLM <- rbind(trainingSetLM,testingSetLM,validationSetLM)
+
+initLM <- lm(winPlacePerc~., data = bigSetLM)
+initCoeff <- initLM$coefficients
+nomcol <-ncol(bigSetLM) #Store number of columns
+colnames <-colnames(bigSetLM) #Store column names
+
+#Remove all variables with NA as a coefficient/perfectly linear variables
+bigSetLM$`matchTypenormal-duo` <- NULL
+bigSetLM$numInGroup3 <- NULL
+initLM <- lm(winPlacePerc~., data = bigSetLM)
+initCoeff <- initLM$coefficients
+
+#Cleaning out non-significant variables/correlated variables
+insigLM <- lm(winPlacePerc~., data = bigSetLM)
+insigCoeff<- insigLM$coefficients
+vifResult <- vif(insigLM)
+vifResultLen <- length(vifResult)
+vifNumbers <- unname(vifResult)
+vifNames <- names(vifResult)
+vifBetween <- any((vifResult >= 3 | vifResult <= -3)) #Check if any points are out of range
+varsToRemove <- character()
+
+# Loop to clean rogue vif values
+while (vifBetween){ #As long as there are points outside of this range
+  for(i in (1:vifResultLen)){ #Loop through all the vifresults
+    if (vifNumbers[i] >= -3 & vifNumbers[i] <= 3){ #If the var. is fine, leave it 
+    } else { #If not, remove the variable and rerun model
+      varsToRemove <- c(varsToRemove, vifNames[i]) #Flag these and put into to remove vector
+      insigLogit <- lm(winPlacePerc~., data = bigSetLM[,!(names(bigSetLM) %in% varsToRemove)]) #Run second regression without any of the variables in varstoremove
+      vifResult <- vif(insigLogit) #Rerun vif analysis
+      vifBetween <- any((vifResult >= 3 | vifResult <= -3)) #Redefine vifbetween as TRUE or FALSE
+    }
+  }
+}
+
+bigSetLM <- bigSetLM[,!(names(bigSetLM) %in% varsToRemove)]
+insigLM <- lm(winPlacePerc~., data = bigSetLM)
+insigSumm <- summary(insigLM)
+
+#Step-wise to get rid of correlated
+stepLM <- step(insigLM, direction = "backward", test = "F")
+stepSumm <- summary(stepLM)
+
+bigSetLM <- bigSetLM[,names(bigSetLM) %in% c("winPlacePerc","assists","boosts","headshotKills", "heals", "killPoints", "longestKill", "matchDuration", "revives", "rideDistance",
+                                             "roadKills", "swimDistance", "teamKills", "walkDistance", "weaponsAcquired", "winPoints", "matchTypeduo-fpp",
+                                             "matchTypenormal-duo-fpp", "matchTypenormal-solo-fpp", "matchTypenormal-squad-fpp", "matchTypesolo-fpp", "matchTypesquad-fpp")]
+
+#Resplit 
+trainingSetLM <- bigSetLM[1:8000,]
+testingSetLM <- bigSetLM[8001:10000,]
+validationSetLM <- bigSetLM[10001:20000,]
+
+#Run model
+noregLM <- lm(winPlacePerc~., data = trainingSetLM)
+summary(noregLM)
+predNoReg <- predict(noregLM, validationSetLM)
+errorNoReg <- predNoReg - validationSetLM$winPlacePerc
+maeNoReg <- mean(abs(errorNoReg))
+maeNoReg
+```
+
+Linear regression produced a reasonable MAE of `r maeNoReg`. The model's main benefit lies in its simplicity, as it is by far the least computationally intensive model to run. This computation simplicity is furthered by the removal of a significant number of features. It is thus reasonable to assume that the relationship between win place percentage and the features in the data set is somewhat linear. However, this simplicity also represents a gross over-simplification of the problem at hand. In removing supposedly insignificant or overly correlated features, linear regression coerces the problem to fit a linear relationship, potentially glossing over certain relationships in the data. Overall, given linear regression's strong performance for such a lightweight model, it would be a valid strategy to ensemble several linear regression models to improve overall performance.
+
+## Model 6: L1 Regularization (Lasso)
+```{r}
+###L1 Regularization###
+#Import training set
+trainingSet <- read.csv("trainingSet.csv", header = TRUE)
+testingSet <- read.csv("testingSet.csv", header = TRUE)
+validationSet <- read.csv("validationSet.csv",header=TRUE)
+
+#Aggregate sets
+bigSet <- rbind(trainingSet,testingSet,validationSet)
+
+#Remove X, factor numInGroup
+bigSet$X <- NULL
+bigSet$numInGroup <- as.factor(bigSet$numInGroup)
+
+#Dummy factors
+matchDummies <- dummy(bigSet$matchType)
+groupDummies <- dummy(bigSet$numInGroup)
+bigSet <- cbind(bigSet,matchDummies,groupDummies)
+bigSet$matchType <- NULL
+bigSet$numInGroup <- NULL
+
+#Resplit 
+trainingSet <- bigSet[1:8000,]
+testingSet <- bigSet[8001:10000,]
+validationSet <- bigSet[10001:20000,]
+
+#Define trainX and trainY
+trainX <- trainingSet[, names(trainingSet) != 'winPlacePerc']
+trainY <- trainingSet[,"winPlacePerc"]
+
+#Define testX and testY
+testX <- testingSet[, names(testingSet) != 'winPlacePerc']
+testY <- testingSet[,"winPlacePerc"]
+
+#Define validX and validY
+validX <- validationSet[,names(validationSet) != 'winPlacePerc']
+validY <- validationSet[,"winPlacePerc"]
+
+#Define XGB compliant matrices
+dTrain <- xgb.DMatrix(data = data.matrix(trainX), label = trainY)
+dTest <- xgb.DMatrix(data = data.matrix(testX), label = testY)
+dValid <- xgb.DMatrix(data = data.matrix(validX), label = validY)
+watchlist = list(train = dTrain, test = dTest)
+
+custMAE <- function(preds, dTrain){
+  labels <- xgboost::getinfo(dTrain,"label")
+  numLabs <- as.numeric(labels)
+  numPreds <- as.numeric(preds)
+  error <- mae(actual = numLabs, predicted = numPreds)
+  return(list(metric = "custMAE", value = error))
+}
+l1Reg <- cv.glmnet(
+  as.matrix(trainingSet[,-24]),
+  as.matrix(trainingSet[,24]),
+  family = "gaussian",
+  alpha = 1,
+  nfolds = 5,
+  type.measure = "mae")
+predictL1Reg <- predict.cv.glmnet(l1Reg, as.matrix(validationSet[,-24]),s=l1Reg$lambda.min)
+errorL1Reg <- predictL1Reg - validationSet[,24]
+l1RegMAE <- mean(abs(errorL1Reg))
+l1RegMAE
+```
+
+Based upon the performance of linear regression in the face of feature elimination, it was interesting to see the impact of penalization on performance. In line with this hypothesis, lasso regularization performed well, outputting a MAE of `r l1RegMAE`. Relying on a tuned lambda, the model effectively penalized features in a way that benefitted model performance. Given the high degree of significance of features in the dataset, this was a logical outcome. Keeping as many features on hand as possible improved predictive abilities of the model, allowing for a more accurate output. Comparing it to the performance of linear regression with feature elimination, ridge regularization would most likely be at the middle point between lasso regularization and linear regression. GLMNET and its automated selection lambda from a sequence was used as the standard regularization algorithm in R. 
+
+## Model 7: L2 Regularization (Ridge)
+```{r}
+#Import training set
+trainingSet <- read.csv("trainingSet.csv", header = TRUE)
+testingSet <- read.csv("testingSet.csv", header = TRUE)
+validationSet <- read.csv("validationSet.csv",header=TRUE)
+
+#Aggregate sets
+bigSet <- rbind(trainingSet,testingSet,validationSet)
+
+#Remove X, factor numInGroup
+bigSet$X <- NULL
+bigSet$numInGroup <- as.factor(bigSet$numInGroup)
+
+#Dummy factors
+matchDummies <- dummy(bigSet$matchType)
+groupDummies <- dummy(bigSet$numInGroup)
+bigSet <- cbind(bigSet,matchDummies,groupDummies)
+bigSet$matchType <- NULL
+bigSet$numInGroup <- NULL
+
+#Resplit 
+trainingSet <- bigSet[1:8000,]
+testingSet <- bigSet[8001:10000,]
+validationSet <- bigSet[10001:20000,]
+
+#Define trainX and trainY
+trainX <- trainingSet[, names(trainingSet) != 'winPlacePerc']
+trainY <- trainingSet[,"winPlacePerc"]
+
+#Define testX and testY
+testX <- testingSet[, names(testingSet) != 'winPlacePerc']
+testY <- testingSet[,"winPlacePerc"]
+
+#Define validX and validY
+validX <- validationSet[,names(validationSet) != 'winPlacePerc']
+validY <- validationSet[,"winPlacePerc"]
+
+#Define XGB compliant matrices
+dTrain <- xgb.DMatrix(data = data.matrix(trainX), label = trainY)
+dTest <- xgb.DMatrix(data = data.matrix(testX), label = testY)
+dValid <- xgb.DMatrix(data = data.matrix(validX), label = validY)
+watchlist = list(train = dTrain, test = dTest)
+
+custMAE <- function(preds, dTrain){
+  labels <- xgboost::getinfo(dTrain,"label")
+  numLabs <- as.numeric(labels)
+  numPreds <- as.numeric(preds)
+  error <- mae(actual = numLabs, predicted = numPreds)
+  return(list(metric = "custMAE", value = error))
+}
+###L2 Regularization###
+l2Reg <- cv.glmnet(
+  as.matrix(trainingSet[,-24]),
+  as.matrix(trainingSet[,24]),
+  family = "gaussian",
+  alpha = 0,
+  nfolds = 5,
+  type.measure = "mae")
+predictL2Reg <- predict.cv.glmnet(l2Reg, as.matrix(validationSet[,-24]),s=l2Reg$lambda.min)
+errorL2Reg <- predictL2Reg - validationSet[,24]
+l2RegMAE <- mean(abs(errorL2Reg))
+l2RegMAE
+```
+
+Ridge regularization proved better than linear regression but worse than lasso regularization, outputting an `r l2RegMAE` error rate. This is expected as it would not remove features in an aggressive manner like manual removal, but would still force features to 0, removing some potentially impactful features. Where the model provided concern was the level of technicality and the increase in computational cost needed to run an aggressive regularization as compared to a linear regression, which performed at a near comparable level. In addition, should the dataset increase in size or additional features be added, ridge regularization would become increasingly computationally expensive, indicating that it is simply a poor fit for this use case in particular. 
+
+
+## Model 8: Elastic Net Regularization
+```{r}
+#Import training set
+trainingSet <- read.csv("trainingSet.csv", header = TRUE)
+testingSet <- read.csv("testingSet.csv", header = TRUE)
+validationSet <- read.csv("validationSet.csv",header=TRUE)
+
+#Aggregate sets
+bigSet <- rbind(trainingSet,testingSet,validationSet)
+
+#Remove X, factor numInGroup
+bigSet$X <- NULL
+bigSet$numInGroup <- as.factor(bigSet$numInGroup)
+
+#Dummy factors
+matchDummies <- dummy(bigSet$matchType)
+groupDummies <- dummy(bigSet$numInGroup)
+bigSet <- cbind(bigSet,matchDummies,groupDummies)
+bigSet$matchType <- NULL
+bigSet$numInGroup <- NULL
+
+#Resplit 
+trainingSet <- bigSet[1:8000,]
+testingSet <- bigSet[8001:10000,]
+validationSet <- bigSet[10001:20000,]
+
+#Define trainX and trainY
+trainX <- trainingSet[, names(trainingSet) != 'winPlacePerc']
+trainY <- trainingSet[,"winPlacePerc"]
+
+#Define testX and testY
+testX <- testingSet[, names(testingSet) != 'winPlacePerc']
+testY <- testingSet[,"winPlacePerc"]
+
+#Define validX and validY
+validX <- validationSet[,names(validationSet) != 'winPlacePerc']
+validY <- validationSet[,"winPlacePerc"]
+
+#Define XGB compliant matrices
+dTrain <- xgb.DMatrix(data = data.matrix(trainX), label = trainY)
+dTest <- xgb.DMatrix(data = data.matrix(testX), label = testY)
+dValid <- xgb.DMatrix(data = data.matrix(validX), label = validY)
+watchlist = list(train = dTrain, test = dTest)
+
+custMAE <- function(preds, dTrain){
+  labels <- xgboost::getinfo(dTrain,"label")
+  numLabs <- as.numeric(labels)
+  numPreds <- as.numeric(preds)
+  error <- mae(actual = numLabs, predicted = numPreds)
+  return(list(metric = "custMAE", value = error))
+}
+###EN Regularization###
+alphaSequence <- c(seq(from = 0.02, to = .98, by = 0.02))
+bestMae <- 1
+bestAlpha <- 0
+for(i in 1:length(alphaSequence)){
+  enReg <- cv.glmnet(
+    as.matrix(trainingSet[,-24]),
+    as.matrix(trainingSet[,24]),
+    family = "gaussian",
+    alpha = alphaSequence[i],
+    nfolds = 5,
+    type.measure = "mae"
+  )
+  predictenReg <- predict.cv.glmnet(enReg,as.matrix(testingSet[,-24],s=enReg$lambda.min))
+  errorenReg <- predictenReg - testingSet[,24]
+  enRegMAE <- mean(abs(errorenReg))
+  if(enRegMAE < bestMae){
+    bestMae <- enRegMAE
+    bestAlpha <- alphaSequence[i]
+  }
+}
+
+fittedEN <- cv.glmnet(as.matrix(trainingSet[,-24]),as.matrix(trainingSet[,24]),family = "gaussian",alpha = bestAlpha,nfolds = 5,type.measure = "mae")
+predictfittedEN <- predict.cv.glmnet(fittedEN,as.matrix(validationSet[,-24],s=enReg$lambda.min))
+errorfittedEN <- predictfittedEN - validationSet[,24]
+fittedENMAE <- mean(abs(errorfittedEN))
+fittedENMAE
+```
+
+Elastic net regularization was anticipated to perform somewhere in between lasso and ridge regularization, and produced a MAE of `r fittedENMAE`. Surprisingly, the final tuned alpha was 0.06, leaning heavily towards an L2 regularization. This was interesting, as running the two regularizations separately indicated that lasso should be the stronger performer. It would be interesting to see if further manual tuning of lambda would impact this bias, potentially shifting alpha more towards lasso regularization as penalty values drop. Finally, this model requires a significant increase in computational power over both lasso and ridge regularization, further extending the weakness of ridge regularization as a computationally heavy model.
+
+## Model 9: XGBoost Gradient Boosting
+```{r}
+#Import training set
+trainingSet <- read.csv("trainingSet.csv", header = TRUE)
+testingSet <- read.csv("testingSet.csv", header = TRUE)
+validationSet <- read.csv("validationSet.csv",header=TRUE)
+
+#Aggregate sets
+bigSet <- rbind(trainingSet,testingSet,validationSet)
+
+#Remove X, factor numInGroup
+bigSet$X <- NULL
+bigSet$numInGroup <- as.factor(bigSet$numInGroup)
+
+#Dummy factors
+matchDummies <- dummy(bigSet$matchType)
+groupDummies <- dummy(bigSet$numInGroup)
+bigSet <- cbind(bigSet,matchDummies,groupDummies)
+bigSet$matchType <- NULL
+bigSet$numInGroup <- NULL
+
+#Resplit 
+trainingSet <- bigSet[1:8000,]
+testingSet <- bigSet[8001:10000,]
+validationSet <- bigSet[10001:20000,]
+
+#Define trainX and trainY
+trainX <- trainingSet[, names(trainingSet) != 'winPlacePerc']
+trainY <- trainingSet[,"winPlacePerc"]
+
+#Define testX and testY
+testX <- testingSet[, names(testingSet) != 'winPlacePerc']
+testY <- testingSet[,"winPlacePerc"]
+
+#Define validX and validY
+validX <- validationSet[,names(validationSet) != 'winPlacePerc']
+validY <- validationSet[,"winPlacePerc"]
+
+#Define XGB compliant matrices
+dTrain <- xgb.DMatrix(data = data.matrix(trainX), label = trainY)
+dTest <- xgb.DMatrix(data = data.matrix(testX), label = testY)
+dValid <- xgb.DMatrix(data = data.matrix(validX), label = validY)
+watchlist = list(train = dTrain, test = dTest)
+
+custMAE <- function(preds, dTrain){
+  labels <- xgboost::getinfo(dTrain,"label")
+  numLabs <- as.numeric(labels)
+  numPreds <- as.numeric(preds)
+  error <- mae(actual = numLabs, predicted = numPreds)
+  return(list(metric = "custMAE", value = error))
+}
+###Base plot (depth = 2,eta = 0.01, nround = 2000)
+#Set grid
+xgbGridBase <- expand.grid(nrounds = c(2000,4000,6000,8000,10000),
+                          eta = c(0.001,0.005,0.01,0.05,0.1),
+                          lambda = 1,
+                          alpha = 0)
+
+#Set training params
+xgbGridControlBase <- trainControl(method = "cv",
+                                number = 5,
+                                verboseIter = TRUE,
+                                returnData = FALSE,
+                                returnResamp ="all",
+                                allowParallel = TRUE)
+
+#Train model
+xgbTrainBase <- train(x = as.matrix(trainX),
+                   y = trainY,
+                   trControl = xgbGridControlBase,
+                   tuneGrid = xgbGridBase,
+                   method = "xgbLinear",
+                   metric = "MAE",
+                   maximize = FALSE,
+                   max.depth = 4)
+baseExtPredict <- predict(xgbTrainBase,validX)
+baseExtError <- baseExtPredict - validY
+baseExtMAE <- mean(abs(baseExtError))
+
+###Shallow plot (depth = 3)
+#Set grid
+xgbGridBase_Shallow <- expand.grid(nrounds = c(2000,4000,6000),
+                           eta = c(0.001,0.005,0.01,0.05,0.1),
+                           lambda = 1,
+                           alpha = 0)
+
+#Set training params
+xgbGridControlBase_Shallow <- trainControl(method = "cv",
+                                   number = 5,
+                                   verboseIter = TRUE,
+                                   returnData = FALSE,
+                                   returnResamp ="all",
+                                   allowParallel = TRUE)
+
+#Train model
+xgbTrainBase_Shallow <- train(x = as.matrix(trainX),
+                      y = trainY,
+                      trControl = xgbGridControlBase_Shallow,
+                      tuneGrid = xgbGridBase_Shallow,
+                      method = "xgbLinear",
+                      metric = "MAE",
+                      maximize = FALSE,
+                      max.depth = 3)
+baseExtPredict_Shallow <- predict(xgbTrainBase_Shallow,validX)
+baseExtError_Shallow <- baseExtPredict_Shallow - validY
+baseExtMAE_Shallow <- mean(abs(baseExtError_Shallow))
+
+###Logistic BST
+etas = c(0.001,0.005,0.01,0.05,0.1)
+bestETA <- 0
+lowestError <- 1
+
+for(i in 1:length(etas)){
+  bst_log <- xgb.train(data = dTrain,
+                       max.depth = 3,
+                       eta = etas[i],
+                       nthread = 4,
+                       nround = 6000,
+                       watchlist = watchlist,
+                       objective = "reg:logistic",
+                       early_stopping_rounds = 50,
+                       print_every_n = 500,
+                       feval = custMAE,
+                       maximize = FALSE)
+  if(unname(bst_log$best_score) < lowestError){
+    lowestError <- unname(bst_log$best_score)
+    bestETA <- etas[i]
+  }
+}
+
+bst_log <- xgb.train(data = dTrain,
+                     max.depth = 3,
+                     eta = bestETA,
+                     nthread = 4,
+                     nround = 6000,
+                     watchlist = watchlist,
+                     objective = "reg:logistic",
+                     early_stopping_rounds = 50,
+                     print_every_n = 500,
+                     feval = custMAE,
+                     maximize = FALSE)
+bstlogPredict <- predict(bst_log, dValid)
+bstlogError <- bstlogPredict - validY
+bstlogMAE <- mean(abs(bstlogError))
+bstlogMAE
+baseExtMAE
+```
+
+Gradient boosting using XGBoost proved to be a successful and computationally light model for our given dataset. By setting XGB to build upon a linear regression, the model was able to run quickly, leveraging the large amount of significant features in the dataset to create a strong initial model. Numerous iterations improved further upon this initial model, leading to error rates hovering between 6% and 7%. 
+
+We ran several iterations of XGB's GBM. The first was a tuned GBM, tuned specifically for model depth, learning rate, and the number of rounds possible. Unsurprisingly, higher learning rates were able to lock down on a minimum error quickly, with simpler models performing better given the linear relationship of the underlying dataset. This first GBM outputted an error rate of `r baseExtMAE`, using a model depth of 4 and a learning rate of 0.001. A later GBM ran with a shallower model with a depth of 2, but instead used a slower learning rate of 0.01 to reach a comparable error of 6.59%. This identified a clear trade off between the two hyperparameters. With additional time and computational resources, it would be interesting to execute a more in-depth logarithmic grid search of various bases of these parameters to identify a potentially more optimal model. The third GBM run was a logistic GBM, in order to identify if GBM's rapid iterations could tune a logistic regression to fit the apparently linear dataset. Surprisingly, the logistic GBM ran well, with an error of `r bstlogMAE`. This indicates that the dataset was in fact not completely linear, and that the relationship could follow a slight sigmoid function instead. However, due to limitations of the package in use, we could not CV it. This would most likely bring its results in line with the rest of the models run.
+
+Fundamentally, GBM proved to be the strongest model run on the dataset. First, GBM's sheer performance in rapidly iterating through thousands of linear or logistic models allowed for a model that was sensitive to nuanced relationships within the data. While this sensitivity could traditionally lead to overfitting, XGB's ability to include user input in implementing granular constraints provided excellent opportunities for tuning the models to work on any dataset. Secondly, as compared to neural networks or more computationally intensive geometric modelling methods, GBM offers a relatively lightweight solution for datasets like ours which contain simpler relationships or simpler desired outputs. However, increasingly complex relationships would demand appropriately complex models, and GBM may find a performance limit on those datasets. Furthermore, XGB specifically relies on a specific methodology in splitting levels as opposed to trees, with potential that this process could be made even more efficient by using leaf-splitting. A package like LightGBM would be great at exploiting this to compute more efficiently should the dataset increase in size or cmplexity.
+
+## Model 10: Ensemble Modelling
+```{r}
+#Import training set
+trainingSet <- read.csv("trainingSet.csv", header = TRUE)
+testingSet <- read.csv("testingSet.csv", header = TRUE)
+validationSet <- read.csv("validationSet.csv",header=TRUE)
+
+#Aggregate sets
+bigSet <- rbind(trainingSet,testingSet,validationSet)
+
+#Remove X, factor numInGroup
+bigSet$X <- NULL
+bigSet$numInGroup <- as.factor(bigSet$numInGroup)
+
+#Dummy factors
+matchDummies <- dummy(bigSet$matchType)
+groupDummies <- dummy(bigSet$numInGroup)
+bigSet <- cbind(bigSet,matchDummies,groupDummies)
+bigSet$matchType <- NULL
+bigSet$numInGroup <- NULL
+
+#Resplit 
+trainingSet <- bigSet[1:8000,]
+testingSet <- bigSet[8001:10000,]
+validationSet <- bigSet[10001:20000,]
+
+#Define trainX and trainY
+trainX <- trainingSet[, names(trainingSet) != 'winPlacePerc']
+trainY <- trainingSet[,"winPlacePerc"]
+
+#Define testX and testY
+testX <- testingSet[, names(testingSet) != 'winPlacePerc']
+testY <- testingSet[,"winPlacePerc"]
+
+#Define validX and validY
+validX <- validationSet[,names(validationSet) != 'winPlacePerc']
+validY <- validationSet[,"winPlacePerc"]
+
+#Define XGB compliant matrices
+dTrain <- xgb.DMatrix(data = data.matrix(trainX), label = trainY)
+dTest <- xgb.DMatrix(data = data.matrix(testX), label = testY)
+dValid <- xgb.DMatrix(data = data.matrix(validX), label = validY)
+watchlist = list(train = dTrain, test = dTest)
+
+custMAE <- function(preds, dTrain){
+  labels <- xgboost::getinfo(dTrain,"label")
+  numLabs <- as.numeric(labels)
+  numPreds <- as.numeric(preds)
+  error <- mae(actual = numLabs, predicted = numPreds)
+  return(list(metric = "custMAE", value = error))
+}
+###Stacking
+baseProp <- 1/4
+baseProps <- c(0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9)
+optimalBaseProp <- 0
+
+bstlogProp <- 1/4
+bstlogProps <- c(0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9)
+optimalbstlogProp <- 0
+
+noregProp <- 1/4
+noregProps <- c(0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9)
+optimalnoregProp <- 0
+
+l1regProp <- 1/4
+l1regProps <- c(0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9)
+optimall1regProp <- 0
+
+minError <- 1
+
+for(g in 1:length(l1regProps)){
+  for(k in 1:length(noregProps)){
+    for(j in 1:length(bstlogProps)){
+      for(i in 1:length(baseProps)){
+        if(baseProps[i]+bstlogProps[j]+noregProps[k] + l1regProps[g] == 1){
+          stackedPrep <- baseProps[i]* baseExtPredict + bstlogProps[j] * bstlogPredict + noregProps[k] * predNoReg + l1regProps[g] * predictL1Reg
+          blendedError <- stackedPrep - validY
+          blendedMAE <- mean(abs(blendedError))
+          if(blendedMAE < minError){
+            minError <- blendedMAE
+            optimalBaseProp <- baseProps[i]
+            optimalbstlogProp <- bstlogProps[j]
+            optimalfittedENProp <- noregProps[k]
+            optimall1regProp <- l1regProps[g]
+          }
+        }
+        print(i)
+      }
+      print(j)
+    }
+    print(k)
+  }
+  print(g)
+}
+minError
+
+
+```
+
+In order to push the boundaries of our existing models, we determined attempting an ensemble modelling approach would be useful. As such, we attempted a rudimentary stacking method, taking the best performing models from above and tuning their prediction weights to come to a better net prediction. This approach incorporated the base GBM model, the logistic GBM model, the elastic net regularization, and the L1 lasso regularization into an ensemble model. The ad-hoc nature of this ensembling resulted in a middling error of `r minError` - roughly comparable to a GBM model on its own. We believe that this approach was a step in the correct direction, and that additional sophistication would have brought upon better results. Specifically, by incorporating PCA to initially cluster the data into various correlated segments and running individual models on those clusters, we could drastically improve the strength of our current weak learners. By then incorporating those models together and predicting across a new validation set, we believe that our net results would be significantly stronger. However, given time constraints in sorting out implementation, this hierarchical approach remains hypothetical.
+  
+## Final model comparison - Part 1
+```{r}
+model.errors <- c(7.55, 11.4,11.23, 8.86,9.43,8.94,6.4,6.59,7.3,8)
+#Note that these are not dynamic. We calculated after a first run and manually inputed these fixed results.
+
+# barchart with added parameters
+barplot(model.errors,
+ylab = "Abs Mean Error (%)",
+names.arg = c("Neural Net", "Logistic Reg", "Linear Reg", "L1 Reg", "L2 Reg", "Elastic Net Reg", "Gradient Boosting","Ensemble Model","Random Forest", "KNN"),
+col = "darkred",
+las = 2,
+cex.names = 0.6)
+```
+#PART 1 - CONCLUSION
+As you can see from the plot, gradient boosting performed the best of the models, which makes sense as it is rather complex. The neural net and ensemble model both performed admirably, but both need further tuning and work before their errors can be confidently stated. 
+
+#PART 2 - GAMING STRATEGIES
+# Model 4: K-Means
+```{r}
+library(cluster)
+#Take out correlated data
+dataSet<-read.csv("trainingSet.csv", header=TRUE)
+
+row_sub <- apply(as.matrix(dataSet$winPlacePerc), 1, function(row) all(row>=0.75))
+newData <- dataSet[row_sub,]
+newData$matchType <- NULL 
+
+
+Vars<-c(2,3,4,7,12,15,17,18,20,24,25)
+
+
+scaler <- function(x) {(x-min(x))/(max(x)-min(x))}
+
+#Normalize the data
+numcol<-ncol(newData)
+numrow<-nrow(newData)
+for(col in 1:numcol){
+  if(is.numeric(newData[,col]) == TRUE | is.integer(newData[,col]) == TRUE){
+    newData[1:numrow,col]<-scaler(newData[1:numrow,col])
+  }
+}
+
+maxSS<-0
+minS<-100000000000000
+storingKbetween<-c()
+storingKwithin<-c()
+for(k in 1:10){
+  Kclusters<-kmeans(newData,k)
+  storingKbetween[k]<-sum(Kclusters$betweenss)
+  storingKwithin[k]<-sum(Kclusters$withins)
+  if(sum(Kclusters$betweenss)>maxSS){
+    maxSS<-sum(Kclusters$betweens)
+  }
+  if(sum(Kclusters$withins)<minS){
+    minS<-sum(Kclusters$withinss)
+  }
+}
+
+which.max(storingKbetween)
+which.min(storingKwithin)
+storingKbetween
+storingKwithin
+
+k<-10
+Kclusters<-kmeans(newData,k)
+for(i in 1:11){
+  for(j in 1:10){
+  Kclusters$centers[j,i]<-Kclusters$centers[j,i]*(max(newData[,i])-min(newData[,i]))+min(newData[,i])
+  }
+}
+
+Kclusters$centers
+groups1<-Kclusters$cluster
+clusplot(newData, groups1, color=TRUE, shade=TRUE, labels=2, lines=0)
+
+#Kclusters<-kmeans(newData,k) #kmeans is a function in r
+#Kclusters$cluster#tells if n customer is cluster 1-3. this gives the final iteration
+#Kclusters$size
+#Kclusters$centers
+
+#Kclusters$betweenss#sum of distances between clusters - want to maximize
+#Kclusters$withins#sum of distnaces in clusters - want to minimize
+#groups1<-Kclusters$cluster
+#clusplot(newData, groups1, color=TRUE, shade=TRUE, labels=2, lines=0)
+```
+With this many data points and variables, this model is very hard to interpret, as shown by the plot of the groups. It seems that there is not really a large distinction between groups, or that most are generally the same, leading the model to have difficulty. As a next step we subsetted to only people with a high win percentile (above 0.75) and it remained difficult to interpret, with no clear groupings. 
+
+## PCA Visualization 
+```{r}
+library(devtools)
+install_github("vqv/ggbiplot")
+library(ggbiplot)
+
+testingSet<-read.csv("testingSet.csv", header=TRUE)
+trainingSet<-read.csv("trainingSet.csv", header=TRUE)
+validationSet<-read.csv("validationSet.csv", header=TRUE)
+bigSet <- rbind(trainingSet,testingSet,validationSet)
+storeBigSet <- bigSet
+
+#Aggregate sets
+bigSet <- rbind(trainingSet,testingSet,validationSet)
+
+lowestIndexes <- which(bigSet$winPlacePerc<0.33)
+storeBigSet$winPlacePerc[bigSet$winPlacePerc<0.33] <- "Lowest Win Percs"
+highestIndexes <- which(bigSet$winPlacePerc>0.66)
+storeBigSet$winPlacePerc[bigSet$winPlacePerc>0.66] <- "Highest Win Percs"
+combinedIndex <- append(lowestIndexes,highestIndexes)
+
+storeBigSet$winPlacePerc[-combinedIndex] <- "Middling Win Percs"
+
+storeBigSet$winPlacePerc <- as.factor(storeBigSet$winPlacePerc)
+
+
+
+#Remove X, coerce to numerics
+bigSet$X <- NULL
+bigSet$numInGroup <- NULL
+bigSet$matchType <- NULL
+for(i in 1:dim(bigSet)[2]){
+  bigSet[,i] <- as.numeric(bigSet[,i])
+}
+
+#Run PRComp
+pubg.pca <- prcomp(bigSet,center = TRUE, scale. = TRUE)
+summary(pubg.pca)
+
+pubg.winGroups <- storeBigSet$winPlacePerc
+
+#Plot PCA
+ggbiplot(pubg.pca, ellipse = TRUE, alpha = 1/60, var.axes = TRUE, var.scale = 1, scale = TRUE, groups = pubg.winGroups) +
+  ggtitle("PCA of PUBG Dataset") +
+  theme_minimal() +
+  scale_x_continuous(limits = c(-2, 4)) + 
+  scale_y_continuous(limits = c(-4,4)) + 
+  theme(legend.position = "bottom")
+
+```
+A principal component analysis (PCA) helped in clustering features together, assessing which have similar impacts, and how the data points reflect this in their groupings. The PCA plot above allows us to draw several findings by grouping data by thirds via their win place percentages. First,  kill placement is strongly correlated with the lowest win percentages, indicating that those who lose early die early in general. This is a straightforward finding, indicating that players who die early don't win. The middle set of players has significant overlap with both of the other sets, indicating that worse players are not significantly far off from more average players. What can also be seen is that this middle third of players leans more towards lower placements, indicating that the majority of recorded PUBG players tend to not win. This leads into the final group, those with win percentages of over 66%. These individuals' wins were driven by walk distance, DBNOs, damage dealt, and weapons acquired, all characteristics of aggressive playstyles. This third of players was also the most widely spread, indicating that even within successful players, a variety of strategies could work as long as they remained aggressive and proactive. Fundamentally, this visualization identified that aggressive play styles work well in PUBG, and that the best players are significantly better than the remaining two thirds, with little skill gap in the latter. To capitalize upon this visualization, it would be interesting to follow the aforementioned hierarchical modelling approach, running a simple model on `killPlace`, a model on the features above PC2 of 0, and another on features below PC2 of 0. This would enable better fit on those models and provide more robust predictive capabilities.
+
+## Final Conclusions
+Overall, our group ran many models, but models that were built simply and rapidly iterated performed the best as they could be easily tuned. The prediction of PUBG win percentiles most likely follows a mid-point between a linear and sigmoid function, as when certain properties increase, such as steps or kills, so does the chance of winning. One of our goals was to group players, but models that attempted to cluster behaviour failed, as the high correlation between features interfered with those functionalities. It was also difficult to separate out what is as a result of inherent player skill versus what came about due to externalities in the game, making grouping difficult. It would be interesting to see if there was a way to separate the two, and if so, to determine the impact that external "randomness" has on player performance (where you land vs. where the map converges) and if it is a function in conjunction with "skill". In addition, we recognize that player strategies might change throughout the game (become more aggressive in the second half); we did not have the data but it would be interested to investigate if we could map out each player's activities during different periods of the match. We are proud of these results, and while they won't win any Kaggle competitions, in this state we would land in about the top half of the competition for this dataset. 
+
